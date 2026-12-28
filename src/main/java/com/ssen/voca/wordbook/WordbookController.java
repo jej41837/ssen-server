@@ -108,6 +108,7 @@ public class WordbookController {
  @Transactional
  public Map<String,Integer> publish(Authentication auth,@PathVariable long classroomId,@RequestBody List<JsonNode> words,@RequestParam(required=false) String replace) {
   if(!db.queryForObject("SELECT EXISTS(SELECT 1 FROM classroom WHERE id=? AND teacher_id=?)",Boolean.class,classroomId,user(auth))) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"수업을 찾을 수 없어요.");
+  db.queryForObject("SELECT id FROM classroom WHERE id=? FOR UPDATE",Long.class,classroomId);
   if(words.size()>2000) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"단어가 너무 많아요.");
   if(replace!=null && !replace.equals("true") && !replace.equals("false")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"replace는 true 또는 false여야 해요.");
   int created=0, updated=0, deleted=0;
@@ -139,7 +140,9 @@ public class WordbookController {
   return Map.of("created",created,"updated",updated);
  }
  private void ownClassroom(Authentication auth,long classroomId) {
+  // Transactional writers share the workspace class lock; autocommit reads release it immediately.
   if(!db.queryForObject("SELECT EXISTS(SELECT 1 FROM classroom WHERE id=? AND teacher_id=?)",Boolean.class,classroomId,user(auth))) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"수업을 찾을 수 없어요.");
+  db.queryForObject("SELECT id FROM classroom WHERE id=? FOR UPDATE",Long.class,classroomId);
  }
  // lesson 생성 순 → 번호(없으면 뒤) → 만든 순.
  @GetMapping("/api/teacher/classrooms/{classroomId}/words")

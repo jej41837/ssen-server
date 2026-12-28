@@ -94,7 +94,7 @@ class RoleAuthorizationTest {
 
 	@Test
 	void teacherTokenPassesAuthorization() throws Exception {
-		getTeacherPath(jwtService.generateAccessToken(1L, "교사", AppUser.TEACHER))
+		getTeacherPath(teacherFixture.create("권한확인교사").token())
 				.andExpect(status().isNotFound());
 	}
 
