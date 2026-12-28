@@ -27,6 +27,8 @@ app:
   cors:
     allowed-origins: ""
   auth:
+    # 관리자(선생님·조교) 로그인 공통 비밀번호. 비어 있으면 관리자 로그인을 받지 않고, 8자 미만이면 서버가 시작하지 않는다.
+    admin-password: ${ADMIN_PASSWORD:}
     max-attempts: 5
     attempt-window-millis: 300000
     # 한 계정(학교, 이름)에 여러 IP로 번호를 대입하는 것을 막는 계정 전체 상한. 같은 창을 쓴다.
@@ -53,6 +55,8 @@ app:
     secret: ${JWT_SECRET:change-me-to-a-long-random-string}
   teacher:
     accounts: ${TEACHER_ACCOUNTS:테스트학원|테스트교사|0000}
+  auth:
+    admin-password: ${ADMIN_PASSWORD:local-admin-pass}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:8081,http://localhost:8099,http://localhost:19006}
 

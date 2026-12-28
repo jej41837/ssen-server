@@ -8,7 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssen.voca.auth.dto.LoginRequest;
 import com.ssen.voca.auth.dto.SignupRequest;
-import java.util.List;
+import com.ssen.voca.user.AppUser;
+import com.ssen.voca.user.AppUserRepository;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +22,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,10 +38,11 @@ class AuthIpThrottleTest {
 
 	private String school;
 
+	// 교사는 일반 로그인으로 토큰을 받지 못하므로, 제한 검증은 학생 계정으로 한다. 가입 호출은 시도로 세므로 저장소에 직접 넣는다.
 	@BeforeEach
-	void newSchoolWithATeacher() {
+	void newSchoolWithAStudent() {
 		school = "아이피학원-" + UUID.randomUUID();
-		seeder.seed(List.of(new TeacherAccounts.Entry(school, "김선생", PIN)));
+		appUserRepository.save(new AppUser("김선생", Names.key("김선생"), passwordEncoder.encode(PIN), school, Schools.key(school)));
 	}
 
 	@TestConfiguration
@@ -55,7 +58,10 @@ class AuthIpThrottleTest {
 	private AuthService authService;
 
 	@Autowired
-	private TeacherAccountSeeder seeder;
+	private AppUserRepository appUserRepository;
+
+	@Autowired
+	private PasswordEncoder passwordEncoder;
 
 	@Autowired
 	private MutableClock clock;

@@ -16,6 +16,9 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 
 	List<AppUser> findAllByRole(String role);
 
+	// 관리자 로그인은 학교 없이 이름으로 교사 계정을 찾는다.
+	List<AppUser> findAllByNameKeyAndRole(String nameKey, String role);
+
 	// 교사 토큰 요청마다 쓰므로 행 전체 대신 존재 여부만 본다.
 	boolean existsByIdAndDisabledFalse(Long id);
 
