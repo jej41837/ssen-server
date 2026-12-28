@@ -39,9 +39,10 @@ class AssistantAccountTest {
 	@Autowired
 	private JdbcTemplate jdbc;
 
+	// 교사·조교는 관리자 로그인으로만 들어온다. school은 호출부를 그대로 두려고 받기만 한다.
 	private ResultActions login(String school, String name) throws Exception {
-		return mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
-				.content(json.writeValueAsString(Map.of("school", school, "name", name, "phoneLast4", PIN))));
+		return mvc.perform(post("/api/auth/admin-login").contentType(MediaType.APPLICATION_JSON)
+				.content(json.writeValueAsString(Map.of("name", name, "phoneLast4", PIN, "adminPassword", "local-admin-pass"))));
 	}
 
 	private String token(String school, String name) throws Exception {

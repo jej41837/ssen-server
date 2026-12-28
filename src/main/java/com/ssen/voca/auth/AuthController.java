@@ -1,6 +1,7 @@
 package com.ssen.voca.auth;
 
 import com.ssen.voca.auth.dto.AccessTokenResponse;
+import com.ssen.voca.auth.dto.AdminLoginRequest;
 import com.ssen.voca.auth.dto.LoginRequest;
 import com.ssen.voca.auth.dto.RefreshRequest;
 import com.ssen.voca.auth.dto.SignupRequest;
@@ -35,6 +36,11 @@ public class AuthController {
 	@PostMapping("/login")
 	public TokenResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
 		return authService.login(request, clientIp.of(http));
+	}
+
+	@PostMapping("/admin-login")
+	public TokenResponse adminLogin(@Valid @RequestBody AdminLoginRequest request, HttpServletRequest http) {
+		return authService.adminLogin(request, clientIp.of(http));
 	}
 
 	@PostMapping("/refresh")

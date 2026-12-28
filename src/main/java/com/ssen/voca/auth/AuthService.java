@@ -1,18 +1,24 @@
 package com.ssen.voca.auth;
 
 import com.ssen.voca.auth.dto.AccessTokenResponse;
+import com.ssen.voca.auth.dto.AdminLoginRequest;
 import com.ssen.voca.auth.dto.LoginRequest;
 import com.ssen.voca.auth.dto.RefreshRequest;
 import com.ssen.voca.auth.dto.SignupRequest;
 import com.ssen.voca.auth.dto.TokenResponse;
 import com.ssen.voca.user.AppUser;
 import com.ssen.voca.user.AppUserRepository;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class AuthService {
@@ -25,24 +31,36 @@ public class AuthService {
 	// 학생이 교사 이름으로 틀려도 다른 IP의 교사는 잠기지 않고, 여러 IP로 번호를 대입하는 것도 계정 상한이 막는다.
 	private static final String THROTTLE_PREFIX = "student:";
 	private static final String IP_THROTTLE_PREFIX = "ip:";
+	// 관리자 로그인은 학교가 없어 이름만으로 센다. 일반 로그인 키와 섞이지 않게 접두어를 따로 둔다.
+	private static final String ADMIN_THROTTLE_PREFIX = "admin:";
+	private static final String ADMIN_IP_THROTTLE_PREFIX = "admin-ip:";
+	private static final int ADMIN_PASSWORD_MIN_LENGTH = 8;
+	private static final String ADMIN_CREDENTIALS_MESSAGE = "이름, 휴대폰 번호 또는 관리자 비밀번호가 올바르지 않아요.";
 
 	private final AppUserRepository appUserRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final JwtService jwtService;
 	private final LoginAttemptLimiter attemptLimiter;
 	private final int accountMaxAttempts;
+	// 관리자 공통 비밀번호의 SHA-256. 설정이 비어 있으면 null이고 관리자 로그인을 받지 않는다.
+	private final byte[] adminPasswordDigest;
 
 	public AuthService(
 			AppUserRepository appUserRepository,
 			PasswordEncoder passwordEncoder,
 			JwtService jwtService,
 			LoginAttemptLimiter attemptLimiter,
-			@Value("${app.auth.account-max-attempts:100}") int accountMaxAttempts) {
+			@Value("${app.auth.account-max-attempts:100}") int accountMaxAttempts,
+			@Value("${app.auth.admin-password:}") String adminPassword) {
 		this.appUserRepository = appUserRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.jwtService = jwtService;
 		this.attemptLimiter = attemptLimiter;
 		this.accountMaxAttempts = accountMaxAttempts;
+		if (adminPassword != null && !adminPassword.isBlank() && adminPassword.length() < ADMIN_PASSWORD_MIN_LENGTH) {
+			throw new IllegalStateException("관리자 비밀번호(ADMIN_PASSWORD)는 " + ADMIN_PASSWORD_MIN_LENGTH + "자 이상이어야 해요.");
+		}
+		this.adminPasswordDigest = adminPassword == null || adminPassword.isBlank() ? null : sha256(adminPassword);
 	}
 
 	@Transactional
@@ -85,7 +103,36 @@ public class AuthService {
 		if (user == null) {
 			throw new InvalidCredentialsException();
 		}
+		// 교사 권한은 관리자 비밀번호까지 확인하는 관리자 로그인으로만 얻는다. 시도 차감은 돌려주지 않는다.
+		if (AppUser.TEACHER.equals(user.getRole())) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, "선생님·조교는 관리자 로그인으로 들어와 주세요.");
+		}
 		releaseAttempt(schoolKey, nameKey, clientIp);
+		return issueTokens(user);
+	}
+
+	/** 이름·번호(사람마다)와 관리자 공통 비밀번호가 모두 맞는 교사 계정에 토큰을 준다. 무엇이 틀렸는지는 드러내지 않는다. */
+	public TokenResponse adminLogin(AdminLoginRequest request, String clientIp) {
+		if (adminPasswordDigest == null) {
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "관리자 로그인이 아직 설정되지 않았어요.");
+		}
+		String nameKey = Names.key(request.name());
+		String ipKey = ADMIN_IP_THROTTLE_PREFIX + nameKey.length() + ":" + nameKey + ":" + clientIp;
+		String accountKey = ADMIN_THROTTLE_PREFIX + nameKey;
+		acquire(ipKey, accountKey);
+		List<AppUser> candidates = appUserRepository.findAllByNameKeyAndRole(nameKey, AppUser.TEACHER).stream()
+				.filter(candidate -> !candidate.isDisabled())
+				.toList();
+		if (candidates.isEmpty()) {
+			passwordEncoder.matches(request.phoneLast4(), DUMMY_PIN_HASH);
+		}
+		AppUser user = findMatch(candidates, request.phoneLast4());
+		boolean passwordOk = MessageDigest.isEqual(adminPasswordDigest, sha256(request.adminPassword()));
+		if (user == null || !passwordOk) {
+			throw new InvalidCredentialsException(ADMIN_CREDENTIALS_MESSAGE);
+		}
+		attemptLimiter.release(ipKey);
+		attemptLimiter.release(accountKey);
 		return issueTokens(user);
 	}
 
@@ -101,10 +148,13 @@ public class AuthService {
 
 	/** 계정+IP 키를 먼저 차감하고(초과면 429, 아무것도 안 셈), 이어서 계정 전체 키를 차감한다(초과면 앞의 차감을 되돌리고 429). */
 	private void acquireAttempt(String schoolKey, String nameKey, String clientIp) {
-		String ipKey = ipThrottleKey(schoolKey, nameKey, clientIp);
+		acquire(ipThrottleKey(schoolKey, nameKey, clientIp), throttleKey(schoolKey, nameKey));
+	}
+
+	private void acquire(String ipKey, String accountKey) {
 		attemptLimiter.tryAcquire(ipKey);
 		try {
-			attemptLimiter.tryAcquire(throttleKey(schoolKey, nameKey), accountMaxAttempts);
+			attemptLimiter.tryAcquire(accountKey, accountMaxAttempts);
 		} catch (TooManyAttemptsException e) {
 			attemptLimiter.release(ipKey);
 			throw e;
@@ -144,6 +194,15 @@ public class AuthService {
 			}
 		}
 		return null;
+	}
+
+	// 길이가 다른 입력도 같은 길이로 만들어 MessageDigest.isEqual로 일정 시간에 비교한다.
+	private static byte[] sha256(String text) {
+		try {
+			return MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	private TokenResponse issueTokens(AppUser user) {

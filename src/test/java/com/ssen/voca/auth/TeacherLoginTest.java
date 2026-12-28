@@ -21,13 +21,16 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
-// 서버 설정으로 등록한 교사가 학생과 같은 로그인으로 교사 권한을 얻는지 검증한다. 테스트마다 새 학교를 쓰므로 제한 키가 겹치지 않는다.
+// 서버 설정으로 등록한 교사가 관리자 로그인(이름·번호·관리자 공통 비밀번호)으로만 교사 권한을 얻는지 검증한다.
+// 테스트마다 새 학교를 쓰므로 일반 로그인 제한 키가 겹치지 않는다. 관리자 비밀번호는 local 프로필 기본값이다.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
 class TeacherLoginTest {
 
 	private static final String PIN = "2468";
+	private static final String ADMIN_PASSWORD = "local-admin-pass";
+	private static final String ADMIN_FAILURE = "이름, 휴대폰 번호 또는 관리자 비밀번호가 올바르지 않아요.";
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -39,11 +42,20 @@ class TeacherLoginTest {
 	private TeacherAccountSeeder seeder;
 
 	private String school;
+	private String name;
 
 	@BeforeEach
 	void registerTeacher() {
 		school = "교사학원-" + UUID.randomUUID();
-		seeder.seed(List.of(new TeacherAccounts.Entry(school, "김선생", PIN)));
+		// 관리자 로그인은 이름으로 찾고 제한 키도 이름이라, 테스트마다 이름을 새로 만든다.
+		name = "김선생" + UUID.randomUUID().toString().substring(0, 8);
+		seeder.seed(List.of(new TeacherAccounts.Entry(school, "김선생", PIN), new TeacherAccounts.Entry(school, name, PIN)));
+	}
+
+	private ResultActions admin(String name, String pin, String password) throws Exception {
+		return mockMvc.perform(post("/api/auth/admin-login")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("name", name, "phoneLast4", pin, "adminPassword", password))));
 	}
 
 	private ResultActions auth(String path, String school, String name, String pin) throws Exception {
@@ -61,8 +73,16 @@ class TeacherLoginTest {
 	}
 
 	@Test
-	void registeredTeacherLogsInWithTheStudentEndpointAndGetsTeacherRights() throws Exception {
-		String token = accessToken(auth("/api/auth/login", school, "김선생", PIN).andExpect(status().isOk()));
+	void teacherCannotGetATokenFromTheStudentLogin() throws Exception {
+		auth("/api/auth/login", school, "김선생", PIN)
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.message").value("선생님·조교는 관리자 로그인으로 들어와 주세요."))
+				.andExpect(jsonPath("$.accessToken").doesNotExist());
+	}
+
+	@Test
+	void registeredTeacherLogsInWithTheAdminLoginAndGetsTeacherRights() throws Exception {
+		String token = accessToken(admin(name, PIN, ADMIN_PASSWORD).andExpect(status().isOk()));
 
 		listClassrooms(token).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
 		mockMvc.perform(post("/api/teacher/classrooms")
@@ -75,18 +95,48 @@ class TeacherLoginTest {
 	}
 
 	@Test
-	void loginAcceptsDifferentSpellingOfSchoolAndName() throws Exception {
-		auth("/api/auth/login", " " + school.toUpperCase() + " ", "김선생", PIN).andExpect(status().isOk());
+	void adminLoginAcceptsDifferentSpellingOfTheName() throws Exception {
+		admin(" " + name.toUpperCase() + " ", PIN, ADMIN_PASSWORD).andExpect(status().isOk());
+	}
+
+	@Test
+	void adminLoginRejectsAWrongPinWrongPasswordOrUnknownNameWithTheSameMessage() throws Exception {
+		admin(name, "0000", ADMIN_PASSWORD).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message").value(ADMIN_FAILURE));
+		admin(name, PIN, "wrong-password").andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message").value(ADMIN_FAILURE));
+		admin(name + "없음", PIN, ADMIN_PASSWORD).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message").value(ADMIN_FAILURE));
+	}
+
+	@Test
+	void adminLoginRequiresEveryField() throws Exception {
+		admin(name, PIN, "").andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("관리자 비밀번호를 입력해 주세요"));
+		admin(name, "12", ADMIN_PASSWORD).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void aStudentCannotUseTheAdminLoginEvenWithTheAdminPassword() throws Exception {
+		String student = "관리학생" + UUID.randomUUID().toString().substring(0, 8);
+		auth("/api/auth/signup", school, student, "1357").andExpect(status().isCreated());
+
+		admin(student, "1357", ADMIN_PASSWORD).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void fiveWrongAdminPasswordsLockTheAdminLoginForThatName() throws Exception {
+		for (int i = 0; i < 5; i++) {
+			admin(name, PIN, "wrong-password-" + i).andExpect(status().isUnauthorized());
+		}
+
+		admin(name, PIN, ADMIN_PASSWORD).andExpect(status().isTooManyRequests());
 	}
 
 	@Test
 	void meShowsTheTeacherRoleAndSchool() throws Exception {
-		String token = accessToken(auth("/api/auth/login", school, "김선생", PIN));
+		String token = accessToken(admin(name, PIN, ADMIN_PASSWORD));
 
 		mockMvc.perform(get("/api/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.role").value("TEACHER"))
-				.andExpect(jsonPath("$.name").value("김선생"))
+				.andExpect(jsonPath("$.name").value(name))
 				.andExpect(jsonPath("$.school").value(school))
 				.andExpect(jsonPath("$.email").value(nullValue()))
 				.andExpect(jsonPath("$.classroom").value(nullValue()));
@@ -122,8 +172,7 @@ class TeacherLoginTest {
 		// 같은 (학교, 이름)이어도 각자 자기 번호로 로그인하면 각자의 계정이다.
 		String student = accessToken(auth("/api/auth/login", school, "김선생", "1357").andExpect(status().isOk()));
 		listClassrooms(student).andExpect(status().isForbidden());
-		String teacher = accessToken(auth("/api/auth/login", school, "김선생", PIN).andExpect(status().isOk()));
-		listClassrooms(teacher).andExpect(status().isOk());
+		auth("/api/auth/login", school, "김선생", PIN).andExpect(status().isForbidden());
 	}
 
 	@Test

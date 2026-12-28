@@ -20,8 +20,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-	// 검증 오류를 필드 순서대로 안정적으로 내려주기 위한 순서 (school → name → phoneLast4).
-	private static final List<String> FIELD_ORDER = List.of("school", "name", "phoneLast4");
+	// 검증 오류를 필드 순서대로 안정적으로 내려주기 위한 순서 (school → name → phoneLast4 → adminPassword).
+	private static final List<String> FIELD_ORDER = List.of("school", "name", "phoneLast4", "adminPassword");
 
 	@ExceptionHandler(StudentAlreadyExistsException.class)
 	public ResponseEntity<Map<String, String>> handleAlreadyExists(StudentAlreadyExistsException e) {
